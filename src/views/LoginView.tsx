@@ -7,18 +7,20 @@ import {
   EyeOff,
   LogIn,
   KeyRound,
+  UserPlus,
   AlertCircle,
-  Cloud,
   Factory,
   Warehouse,
   UserCog,
   ClipboardCheck,
+  Database,
 } from 'lucide-react';
 import { useErp } from '../context/ErpContext';
 import { KartonLogo } from '../components/KartonLogo';
 import { ROLE_DESCRIPTIONS_FA, ROLE_LABELS_FA } from '../utils/erpLogic';
 import { formatJalaliDate, formatTime24 } from '../utils/jalali';
-import type { UserRole } from '../types/erp';
+import { STAFF_LOGIN_DOMAIN } from '../utils/authHelpers';
+import type { ShiftType, UserRole } from '../types/erp';
 
 const ROLE_ICONS: Record<UserRole, React.ComponentType<{ className?: string }>> = {
   system_admin: UserCog,
@@ -32,22 +34,34 @@ export const LoginView: React.FC = () => {
     state,
     needsAdminSetup,
     authBusy,
-    loginWithCredentials,
     bootstrapAdminAccount,
-    signInGoogle,
+    loginWithCredentials,
+    registerAccount,
   } = useErp();
 
-  const [mode, setMode] = useState<'login' | 'setup'>(needsAdminSetup ? 'setup' : 'login');
-  const [identifier, setIdentifier] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [mode, setMode] = useState<'setup' | 'login' | 'register'>(needsAdminSetup ? 'setup' : 'login');
 
-  // First-run admin setup fields
+  // First-run initial admin setup fields
   const [adminFullName, setAdminFullName] = useState('محمدرضا نقدی‌پور');
   const [adminUsername, setAdminUsername] = useState('admin');
   const [setupPassword, setSetupPassword] = useState('');
   const [setupConfirm, setSetupConfirm] = useState('');
   const [showSetupPwd, setShowSetupPwd] = useState(false);
+
+  // Login fields
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  // Registration fields
+  const [regFullName, setRegFullName] = useState('');
+  const [regUsername, setRegUsername] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regDepartment, setRegDepartment] = useState('واحد تولید');
+  const [regShift, setRegShift] = useState<ShiftType>('morning');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirm, setRegConfirm] = useState('');
+  const [showRegPwd, setShowRegPwd] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -62,29 +76,11 @@ export const LoginView: React.FC = () => {
     return () => window.clearInterval(timer);
   }, []);
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    if (!identifier.trim() || !password) {
-      setErrorMsg('لطفاً نام کاربری (یا ایمیل) و رمز عبور خود را وارد کنید.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const res = await loginWithCredentials(identifier.trim(), password);
-      if (!res.ok) {
-        setErrorMsg(res.error || 'ورود ناموفق بود.');
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleSetupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (setupPassword.length < 8) {
-      setErrorMsg('رمز عبور مدیر کل باید حداقل ۸ کاراکتر باشد.');
+    if (setupPassword.length < 6) {
+      setErrorMsg('رمز عبور مدیر کل باید حداقل ۶ کاراکتر باشد.');
       return;
     }
     if (setupPassword !== setupConfirm) {
@@ -106,6 +102,63 @@ export const LoginView: React.FC = () => {
     }
   };
 
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    if (!identifier.trim() || !password) {
+      setErrorMsg('لطفاً نام کاربری (یا ایمیل) و رمز عبور خود را وارد کنید.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await loginWithCredentials(identifier.trim(), password);
+      if (!res.ok) {
+        setErrorMsg(res.error || 'ورود ناموفق بود.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (regFullName.trim().length < 2) {
+      setErrorMsg('لطفاً نام و نام خانوادگی خود را وارد کنید.');
+      return;
+    }
+    if (regUsername.trim().length < 3) {
+      setErrorMsg('نام کاربری باید حداقل ۳ کاراکتر انگلیسی باشد.');
+      return;
+    }
+    if (regPassword.length < 6) {
+      setErrorMsg('رمز عبور باید حداقل ۶ کاراکتر باشد.');
+      return;
+    }
+    if (regPassword !== regConfirm) {
+      setErrorMsg('رمز عبور و تکرار آن یکسان نیستند.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await registerAccount({
+        username: regUsername.trim(),
+        fullName: regFullName.trim(),
+        email: regEmail.trim() || undefined,
+        department: regDepartment.trim() || 'واحد تولید',
+        shift: regShift,
+        password: regPassword,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error || 'ثبت‌نام ناموفق بود.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div
       className="min-h-screen w-full bg-[#F3F5F9] text-[#0F1E3A] flex flex-col-reverse lg:flex-row"
@@ -113,7 +166,6 @@ export const LoginView: React.FC = () => {
     >
       {/* Right Corporate Brand & RBAC Identity Panel */}
       <aside className="relative lg:w-[46%] xl:w-[44%] bg-gradient-to-br from-[#0D2854] via-[#0B2248] to-[#081733] text-white p-6 sm:p-10 lg:p-12 flex flex-col justify-between overflow-hidden">
-        {/* Subtle industrial corrugated diagonal line texture */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 opacity-[0.06]"
@@ -147,14 +199,14 @@ export const LoginView: React.FC = () => {
           <div className="pt-2 space-y-2.5">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#FFB74D]">
               <ShieldCheck className="w-4 h-4" />
-              <span>ورود امن مبتنی بر نقش و سطح دسترسی سازمانی</span>
+              <span>پایگاه داده داخلی و آفلاین (بدون نیاز به اینترنت یا سرور)</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold leading-snug tracking-tight">
               سامانه یکپارچه مدیریت تولید، انبار و سفارشات کارخانه
             </h1>
             <p className="text-xs sm:text-sm text-blue-100/85 leading-relaxed max-w-xl">
-              هر یک از کارکنان کارتن محمد دزفول با حساب کاربری اختصاصی خود وارد سامانه شده و متناسب با
-              سطح دسترسی تعریف‌شده، عملیات بخش خود را ثبت و پیگیری می‌کند.
+              نام کاربری، رمز عبور رمزنگاری‌شده و سطح دسترسی تمامی کارکنان کارتن محمد دزفول به‌همراه
+              تمامی سفارشات و انبارها مستقیماً در دیتابیس داخلی (IndexedDB) ذخیره می‌شود.
             </p>
           </div>
 
@@ -191,7 +243,7 @@ export const LoginView: React.FC = () => {
       </aside>
 
       {/* Left Authentication Form Area */}
-      <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-8 lg:p-12">
+      <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-8 lg:p-10">
         {/* Compact mobile brand strip so login inputs appear immediately above the fold */}
         <div className="w-full max-w-md mb-4 lg:hidden rounded-2xl bg-[#0D2854] text-white px-4 py-3.5 flex items-center justify-between shadow-xs">
           <KartonLogo size="sm" variant="light" />
@@ -199,30 +251,41 @@ export const LoginView: React.FC = () => {
             {formatTime24(now)}
           </span>
         </div>
-        <div className="w-full max-w-md space-y-5">
-          <div className="bg-white border border-slate-200/90 rounded-2xl shadow-sm p-6 sm:p-8 space-y-6">
-            {/* Header & Mode Switch (only visible when first-run setup is still open) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-10 h-10 rounded-xl bg-[#0D2854] text-white flex items-center justify-center shrink-0">
-                    {mode === 'setup' ? <KeyRound className="w-5 h-5 text-[#FFB74D]" /> : <Lock className="w-5 h-5 text-[#FFB74D]" />}
-                  </span>
-                  <div>
-                    <h2 className="text-lg font-extrabold text-[#0D2854]">
-                      {mode === 'setup' ? 'راه‌اندازی اولیه مدیر کل سیستم' : 'ورود کارکنان به سامانه ERP'}
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      {mode === 'setup'
-                        ? 'رمز عبور اختصاصی حساب مدیر کل را برای اولین بار تنظیم کنید'
-                        : 'با نام کاربری یا ایمیل سازمانی خود وارد شوید'}
-                    </p>
-                  </div>
+
+        <div className="w-full max-w-md space-y-4">
+          <div className="bg-white border border-slate-200/90 rounded-2xl shadow-sm p-6 sm:p-7 space-y-5">
+            {/* Header & Mode Switch */}
+            <div className="space-y-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-10 h-10 rounded-xl bg-[#0D2854] text-white flex items-center justify-center shrink-0">
+                  {mode === 'setup' ? (
+                    <KeyRound className="w-5 h-5 text-[#FFB74D]" />
+                  ) : mode === 'register' ? (
+                    <UserPlus className="w-5 h-5 text-[#FFB74D]" />
+                  ) : (
+                    <Lock className="w-5 h-5 text-[#FFB74D]" />
+                  )}
+                </span>
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#0D2854]">
+                    {mode === 'setup'
+                      ? 'راه‌اندازی اولیه مدیر کل سیستم'
+                      : mode === 'register'
+                        ? 'ثبت‌نام کارمند جدید'
+                        : 'ورود کارکنان به سامانه ERP'}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {mode === 'setup'
+                      ? 'رمز عبور مدیر کل را برای ذخیره در دیتابیس داخلی تعیین کنید'
+                      : mode === 'register'
+                        ? 'ایجاد حساب اختصاصی در دیتابیس داخلی'
+                        : 'با نام کاربری و رمز عبور خود وارد شوید'}
+                  </p>
                 </div>
               </div>
 
-              {needsAdminSetup && (
-                <div className="flex rounded-xl bg-[#F3F5F9] p-1 border border-slate-200 text-xs font-bold mt-3">
+              <div className="flex rounded-xl bg-[#F3F5F9] p-1 border border-slate-200 text-xs font-bold">
+                {needsAdminSetup && (
                   <button
                     type="button"
                     onClick={() => {
@@ -235,24 +298,40 @@ export const LoginView: React.FC = () => {
                         : 'text-slate-600 hover:text-[#0D2854]'
                     }`}
                   >
-                    راه‌اندازی اولیه مدیر کل
+                    راه‌اندازی مدیر کل
                   </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setErrorMsg(null);
+                  }}
+                  className={`flex-1 py-2 rounded-lg transition-colors ${
+                    mode === 'login'
+                      ? 'bg-[#0D2854] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-[#0D2854]'
+                  }`}
+                >
+                  ورود به سامانه
+                </button>
+                {!needsAdminSetup && (
                   <button
                     type="button"
                     onClick={() => {
-                      setMode('login');
+                      setMode('register');
                       setErrorMsg(null);
                     }}
                     className={`flex-1 py-2 rounded-lg transition-colors ${
-                      mode === 'login'
+                      mode === 'register'
                         ? 'bg-[#0D2854] text-white shadow-xs'
                         : 'text-slate-600 hover:text-[#0D2854]'
                     }`}
                   >
-                    ورود کاربری
+                    ثبت‌نام کارمند جدید
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             {errorMsg && (
@@ -267,10 +346,10 @@ export const LoginView: React.FC = () => {
 
             {mode === 'setup' && needsAdminSetup ? (
               <form onSubmit={handleSetupSubmit} className="space-y-4">
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/80 text-[11px] text-amber-900 leading-relaxed">
-                  این فرم تنها یک‌بار جهت تعیین رمز عبور مدیر کل سیستم نمایش داده می‌شود. پس از ورود
-                  می‌توانید از بخش <strong>کاربران و سطح دسترسی</strong> برای مدیر کارخانه، اپراتورهای
-                  تولید و انباردار رمز و حساب اختصاصی ایجاد کنید.
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/80 text-[11px] text-amber-950 leading-relaxed">
+                  این مرحله فقط یک‌بار جهت ساخت حساب <strong>مدیر کل سیستم</strong> در دیتابیس داخلی
+                  نمایش داده می‌شود. پس از ورود می‌توانید از بخش <strong>کاربران و سطح دسترسی</strong>{' '}
+                  برای مدیر کارخانه، اپراتورهای تولید و انباردار نام کاربری و رمز عبور تعریف کنید.
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -314,14 +393,14 @@ export const LoginView: React.FC = () => {
                     htmlFor="setup-password"
                     className="block text-xs font-bold text-slate-700 mb-1.5"
                   >
-                    رمز عبور مدیر کل (حداقل ۸ کاراکتر)
+                    رمز عبور مدیر کل (حداقل ۶ کاراکتر)
                   </label>
                   <div className="relative">
                     <input
                       id="setup-password"
                       type={showSetupPwd ? 'text' : 'password'}
                       required
-                      minLength={8}
+                      minLength={6}
                       autoComplete="new-password"
                       dir="ltr"
                       value={setupPassword}
@@ -351,7 +430,7 @@ export const LoginView: React.FC = () => {
                     id="setup-confirm"
                     type={showSetupPwd ? 'text' : 'password'}
                     required
-                    minLength={8}
+                    minLength={6}
                     autoComplete="new-password"
                     dir="ltr"
                     value={setupConfirm}
@@ -363,11 +442,172 @@ export const LoginView: React.FC = () => {
 
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || authBusy}
                   className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-[#F57C00] hover:bg-[#E65100] text-white text-sm font-extrabold shadow-sm transition-colors disabled:opacity-60"
                 >
                   <KeyRound className="w-4 h-4" />
-                  <span>{submitting ? 'در حال ثبت و ورود...' : 'تنظیم رمز و ورود به سامانه'}</span>
+                  <span>{submitting ? 'در حال ذخیره در دیتابیس...' : 'ثبت رمز مدیر کل و ورود به سامانه'}</span>
+                </button>
+              </form>
+            ) : mode === 'register' ? (
+              <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="reg-fullname"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      نام و نام خانوادگی *
+                    </label>
+                    <input
+                      id="reg-fullname"
+                      type="text"
+                      required
+                      value={regFullName}
+                      onChange={(e) => setRegFullName(e.target.value)}
+                      placeholder="مثلاً: رضا کریمی"
+                      className="w-full bg-[#F8FAFC] border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#1976D2]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-username"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      نام کاربری انگلیسی *
+                    </label>
+                    <input
+                      id="reg-username"
+                      type="text"
+                      required
+                      dir="ltr"
+                      value={regUsername}
+                      onChange={(e) => setRegUsername(e.target.value)}
+                      placeholder="karimi"
+                      className="w-full bg-[#F8FAFC] border border-slate-300 rounded-xl px-3 py-2 text-sm font-mono text-left text-slate-900 focus:outline-none focus:bg-white focus:border-[#1976D2]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reg-email"
+                    className="block text-xs font-bold text-slate-700 mb-1"
+                  >
+                    ایمیل سازمانی (اختیاری)
+                  </label>
+                  <input
+                    id="reg-email"
+                    type="email"
+                    dir="ltr"
+                    value={regEmail}
+                    onChange={(e) => setRegEmail(e.target.value)}
+                    placeholder={`${regUsername.trim().toLowerCase() || 'username'}@${STAFF_LOGIN_DOMAIN}`}
+                    className="w-full bg-[#F8FAFC] border border-slate-300 rounded-xl px-3 py-2 text-sm text-left text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#1976D2]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="reg-department"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      واحد سازمانی
+                    </label>
+                    <input
+                      id="reg-department"
+                      type="text"
+                      value={regDepartment}
+                      onChange={(e) => setRegDepartment(e.target.value)}
+                      className="w-full bg-[#F8FAFC] border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#1976D2]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-shift"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      شیفت کاری
+                    </label>
+                    <select
+                      id="reg-shift"
+                      value={regShift}
+                      onChange={(e) => setRegShift(e.target.value as ShiftType)}
+                      className="w-full bg-[#F8FAFC] border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:bg-white focus:border-[#1976D2]"
+                    >
+                      <option value="morning">شیفت صبح</option>
+                      <option value="evening">شیفت عصر</option>
+                      <option value="night">شیفت شب</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="reg-password"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      رمز عبور (حداقل ۶ کاراکتر) *
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="reg-password"
+                        type={showRegPwd ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        dir="ltr"
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full bg-[#F8FAFC] border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-sm text-left text-slate-900 focus:outline-none focus:bg-white focus:border-[#1976D2]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegPwd((v) => !v)}
+                        aria-label={showRegPwd ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'}
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      >
+                        {showRegPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-confirm"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      تکرار رمز عبور *
+                    </label>
+                    <input
+                      id="reg-confirm"
+                      type={showRegPwd ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      dir="ltr"
+                      value={regConfirm}
+                      onChange={(e) => setRegConfirm(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full bg-[#F8FAFC] border border-slate-300 rounded-xl px-3 py-2 text-sm text-left text-slate-900 focus:outline-none focus:bg-white focus:border-[#1976D2]"
+                    />
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-slate-500 leading-relaxed bg-[#F8FAFC] border border-slate-200 rounded-lg px-3 py-2">
+                  حساب جدید با سطح دسترسی پایه <strong>اپراتور تولید</strong> در دیتابیس داخلی ثبت
+                  می‌شود و مدیر کل سیستم می‌تواند سطح دسترسی شما را ارتقا دهد.
+                </p>
+
+                <button
+                  type="submit"
+                  disabled={submitting || authBusy}
+                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-[#F57C00] hover:bg-[#E65100] text-white text-sm font-extrabold shadow-sm transition-colors disabled:opacity-60"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{submitting ? 'در حال ثبت در دیتابیس...' : 'ثبت‌نام و ورود به سامانه'}</span>
                 </button>
               </form>
             ) : (
@@ -389,7 +629,7 @@ export const LoginView: React.FC = () => {
                       dir="ltr"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder="admin یا akbari@kartonmohammad.ir"
+                      placeholder="admin یا akbari"
                       className="w-full bg-[#F8FAFC] border border-slate-300 rounded-xl pr-10 pl-3.5 py-2.5 text-sm text-left text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#1976D2] focus:ring-2 focus:ring-[#1976D2]/20"
                     />
                   </div>
@@ -428,7 +668,7 @@ export const LoginView: React.FC = () => {
 
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || authBusy}
                   className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-[#F57C00] hover:bg-[#E65100] text-white text-sm font-extrabold shadow-sm transition-colors disabled:opacity-60"
                 >
                   <LogIn className="w-4 h-4" />
@@ -436,31 +676,12 @@ export const LoginView: React.FC = () => {
                 </button>
               </form>
             )}
-
-            {/* Divider */}
-            <div className="relative flex items-center justify-center">
-              <div className="w-full border-t border-slate-200" />
-              <span className="bg-white px-3 text-[11px] font-semibold text-slate-400 whitespace-nowrap">
-                یا ورود با حساب ابری
-              </span>
-              <div className="w-full border-t border-slate-200" />
-            </div>
-
-            {/* Google Firebase Auth Sign-In */}
-            <button
-              type="button"
-              onClick={signInGoogle}
-              disabled={authBusy}
-              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-[#0D2854] hover:bg-[#163E7A] text-white text-xs sm:text-sm font-bold transition-colors disabled:opacity-60"
-            >
-              <Cloud className="w-4 h-4 text-[#64B5F6]" />
-              <span>{authBusy ? 'در حال اتصال به گوگل...' : 'ورود با حساب گوگل (اتصال ابری Firebase)'}</span>
-            </button>
           </div>
 
-          <p className="text-center text-[11px] text-slate-500 leading-relaxed">
-            برای دریافت یا بازیابی رمز عبور اختصاصی واحد خود با مدیر کل سیستم تماس بگیرید.
-          </p>
+          <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
+            <Database className="w-3.5 h-3.5 text-[#1976D2] shrink-0" />
+            <span>حالت آفلاین · ذخیره‌سازی امن در دیتابیس داخلی (IndexedDB)</span>
+          </div>
         </div>
       </main>
     </div>

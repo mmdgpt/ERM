@@ -1,29 +1,14 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User as FirebaseUser,
-} from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import { auth, db, googleProvider, testFirestoreConnection } from '../firebase/config';
-import { handleFirestoreError, OperationType } from '../firebase/errors';
 import { createInitialSeedData } from '../data/seedData';
+import {
+  IndexedDbAdapter,
+  LocalAuthDatabaseService,
+  type StoredLocalUser,
+} from '../db/localDb';
 import type {
   Customer,
   DeliveryRecord,
   DowntimeLog,
-  EmployeeAccount,
   ErpSettings,
   ErpState,
   NavSectionId,
@@ -50,7 +35,7 @@ import {
   ROLE_LABELS_FA,
 } from '../utils/erpLogic';
 
-const STORAGE_KEY = 'karton_mohammad_erp_state_v1';
+const LEGACY_STORAGE_KEY = 'karton_mohammad_erp_state_v1';
 
 export interface AuthenticatedSessionUser {
   id: string;
@@ -60,10 +45,9 @@ export interface AuthenticatedSessionUser {
   role: UserRole;
   department: string;
   shift: ShiftType;
-  authMode: 'staff' | 'google';
 }
 
-interface AuthResult {
+export interface AuthActionResult {
   ok: boolean;
   error?: string;
 }
@@ -74,50 +58,55 @@ interface ErpContextValue {
   setActiveSection: (section: NavSectionId) => void;
   selectedOrderNumber: string | null;
   openOrderDetail: (orderNumber: string) => void;
-  // Auth & RBAC
+  // Offline Internal Database Auth & RBAC
   isAuthenticated: boolean;
   authReady: boolean;
   needsAdminSetup: boolean;
   authUser: AuthenticatedSessionUser | null;
   activeRole: UserRole;
   currentUserName: string;
-  firebaseUser: FirebaseUser | null;
-  cloudStatus: 'local' | 'connecting' | 'synced' | 'offline';
+  dbStatus: 'loading' | 'ready' | 'error';
   authBusy: boolean;
-  hasServerAdminSession: boolean;
   toast: { id: number; type: 'success' | 'error' | 'info'; message: string } | null;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
-  loginWithCredentials: (identifier: string, password: string) => Promise<AuthResult>;
   bootstrapAdminAccount: (input: {
     username: string;
     fullName: string;
     password: string;
-  }) => Promise<AuthResult>;
-  signInGoogle: () => Promise<void>;
-  logout: () => Promise<void>;
-  syncSeedToCloud: () => Promise<void>;
-  // Staff management (server-backed when admin logged in via staff session)
+    email?: string;
+  }) => Promise<AuthActionResult>;
+  loginWithCredentials: (identifier: string, password: string) => Promise<AuthActionResult>;
+  registerAccount: (input: {
+    username: string;
+    fullName: string;
+    email?: string;
+    department: string;
+    shift: ShiftType;
+    password: string;
+  }) => Promise<AuthActionResult>;
+  logout: () => void;
+  // Internal DB Staff Account Management (System Admin)
   createStaffUser: (input: {
     username: string;
     fullName: string;
-    email: string;
+    email?: string;
     phone: string;
     role: UserRole;
     department: string;
     shift: ShiftType;
     password: string;
-  }) => Promise<AuthResult>;
+  }) => Promise<AuthActionResult>;
   updateStaffUser: (
     id: string,
     updates: {
       role?: UserRole;
       active?: boolean;
-      password?: string;
       department?: string;
       shift?: ShiftType;
+      password?: string;
     }
-  ) => Promise<AuthResult>;
-  // Mutations
+  ) => Promise<AuthActionResult>;
+  // Operational ERP Mutations
   addCustomer: (customer: Omit<Customer, 'id' | 'createdAt'>) => void;
   addOrder: (
     orderInput: Omit<Order, 'id' | 'orderNumber' | 'registeredDate' | 'status' | 'currentStage' | 'stages'>
@@ -157,8 +146,6 @@ interface ErpContextValue {
   addDowntimeLog: (dt: Omit<DowntimeLog, 'id'>) => void;
   resolveDowntime: (id: string, restartTime: string) => void;
   addShiftReport: (report: Omit<ShiftReport, 'id'>) => void;
-  addEmployee: (emp: Omit<EmployeeAccount, 'id' | 'lastLogin'>) => void;
-  toggleEmployeeActive: (id: string) => void;
   updateSettings: (updates: Partial<ErpSettings>) => void;
   importBackupState: (newState: ErpState) => void;
   resetDemoData: () => void;
@@ -166,161 +153,110 @@ interface ErpContextValue {
 
 const ErpContext = createContext<ErpContextValue | null>(null);
 
-function loadInitialState(): ErpState {
+function toSessionUser(u: StoredLocalUser): AuthenticatedSessionUser {
+  return {
+    id: u.id,
+    username: u.username,
+    fullName: u.fullName,
+    email: u.email,
+    role: u.role,
+    department: u.department,
+    shift: u.shift,
+  };
+}
+
+function readLegacyLocalStorage(): ErpState | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as ErpState;
-      if (parsed && Array.isArray(parsed.orders) && Array.isArray(parsed.customers)) {
-        return parsed;
-      }
+    const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ErpState;
+    if (parsed && Array.isArray(parsed.orders) && Array.isArray(parsed.customers)) {
+      return parsed;
     }
   } catch {
     // ignore storage parse error
   }
-  return createInitialSeedData();
+  return null;
 }
 
 export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<ErpState>(loadInitialState);
+  const dbAdapterRef = useRef<IndexedDbAdapter | null>(null);
+  const authServiceRef = useRef<LocalAuthDatabaseService | null>(null);
+  if (!dbAdapterRef.current) {
+    dbAdapterRef.current = new IndexedDbAdapter();
+    authServiceRef.current = new LocalAuthDatabaseService(dbAdapterRef.current);
+  }
+
+  const [state, setState] = useState<ErpState>(() => createInitialSeedData());
   const [activeSection, setActiveSectionRaw] = useState<NavSectionId>('dashboard');
   const [selectedOrderNumber, setSelectedOrderNumber] = useState<string | null>('KM-1405-078');
 
-  // In-memory server auth token (NEVER stored in localStorage or sessionStorage)
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [staffUser, setStaffUser] = useState<AuthenticatedSessionUser | null>(null);
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
-  const [googleSessionUser, setGoogleSessionUser] = useState<AuthenticatedSessionUser | null>(null);
-  const [needsAdminSetup, setNeedsAdminSetup] = useState<boolean>(false);
-  const [serverStatusLoaded, setServerStatusLoaded] = useState<boolean>(false);
-  const [firebaseAuthLoaded, setFirebaseAuthLoaded] = useState<boolean>(false);
-
-  const [cloudStatus, setCloudStatus] = useState<'local' | 'connecting' | 'synced' | 'offline'>('local');
-  const [authBusy, setAuthBusy] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthenticatedSessionUser | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [needsAdminSetup, setNeedsAdminSetup] = useState<boolean>(true);
+  const [dbStatus, setDbStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [toast, setToast] = useState<{ id: number; type: 'success' | 'error' | 'info'; message: string } | null>(null);
 
-  const employeesRef = useRef(state.employees);
-  employeesRef.current = state.employees;
+  const hydratedRef = useRef<boolean>(false);
 
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
     const id = Date.now();
     setToast({ id, type, message });
     window.setTimeout(() => {
       setToast((prev) => (prev?.id === id ? null : prev));
-    }, 4000);
+    }, 4500);
   }, []);
 
-  // Persist operational ERP cache (non-auth data only)
+  // Hydrate internal IndexedDB database on startup (100% offline, zero network calls)
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // ignore storage quota
-    }
+    let active = true;
+    const adapter = dbAdapterRef.current!;
+    const authService = authServiceRef.current!;
+
+    (async () => {
+      try {
+        const seed = createInitialSeedData();
+        let savedState = await adapter.getErpState();
+        if (!savedState) {
+          savedState = readLegacyLocalStorage() || seed;
+          await adapter.saveErpState(savedState);
+        }
+
+        await authService.seedDirectoryIfEmpty(seed.employees);
+        const publicEmployees = await authService.listPublicEmployees();
+        const setupRequired = await authService.needsInitialAdminSetup();
+
+        if (!active) return;
+        setState({ ...savedState, employees: publicEmployees });
+        setNeedsAdminSetup(setupRequired);
+        setDbStatus('ready');
+        hydratedRef.current = true;
+      } catch {
+        if (!active) return;
+        setDbStatus('error');
+        hydratedRef.current = true;
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist operational ERP state changes automatically to IndexedDB (excluding any password secrets)
+  useEffect(() => {
+    if (!hydratedRef.current || !dbAdapterRef.current) return;
+    void dbAdapterRef.current.saveErpState(state).catch(() => {
+      // ignore transient write error
+    });
   }, [state]);
 
-  // Check server auth status on startup
-  const refreshAuthStatus = useCallback(async () => {
-    try {
-      const res = await fetch('/api/auth/status');
-      if (res.ok) {
-        const data = (await res.json()) as { needsAdminSetup?: boolean };
-        setNeedsAdminSetup(Boolean(data.needsAdminSetup));
-      }
-    } catch {
-      // server unreachable fallback
-    } finally {
-      setServerStatusLoaded(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    refreshAuthStatus();
-  }, [refreshAuthStatus]);
-
-  // Startup Firestore connectivity check
-  useEffect(() => {
-    testFirestoreConnection().then((res) => {
-      if (res === 'offline') {
-        setCloudStatus('offline');
-      }
-    });
-  }, []);
-
-  // Firebase Auth listener with Firestore role resolution
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        setCloudStatus('synced');
-        let resolvedRole: UserRole =
-          user.email?.toLowerCase() === 'mmdgptt@gmail.com' ? 'system_admin' : 'production_operator';
-        let resolvedDepartment = 'کارخانه کارتن محمد دزفول';
-        let resolvedFullName = user.displayName || 'کاربر کارتن محمد';
-
-        // Match against employee directory if present
-        const matchedEmp = employeesRef.current.find(
-          (e) => e.email.toLowerCase() === (user.email || '').toLowerCase()
-        );
-        if (matchedEmp && matchedEmp.active) {
-          resolvedRole = matchedEmp.role;
-          resolvedDepartment = matchedEmp.department;
-          resolvedFullName = matchedEmp.fullName;
-        }
-
-        // Prefer authoritative Firestore /users/{uid} role when available
-        try {
-          const snap = await getDoc(doc(db, 'users', user.uid));
-          if (snap.exists()) {
-            const data = snap.data();
-            if (
-              data.role === 'system_admin' ||
-              data.role === 'factory_manager' ||
-              data.role === 'production_operator' ||
-              data.role === 'warehouse_keeper'
-            ) {
-              resolvedRole = data.role;
-            }
-            if (typeof data.department === 'string' && data.department) {
-              resolvedDepartment = data.department;
-            }
-            if (typeof data.fullName === 'string' && data.fullName) {
-              resolvedFullName = data.fullName;
-            }
-          }
-        } catch {
-          // Safe fallback if profile not yet created
-        }
-
-        if (user.email?.toLowerCase() === 'mmdgptt@gmail.com') {
-          resolvedRole = 'system_admin';
-        }
-
-        setGoogleSessionUser({
-          id: user.uid,
-          username: (user.email || 'user').split('@')[0],
-          fullName: resolvedFullName,
-          email: user.email || '',
-          role: resolvedRole,
-          department: resolvedDepartment,
-          shift: matchedEmp?.shift || 'morning',
-          authMode: 'google',
-        });
-      } else {
-        setCloudStatus('local');
-        setGoogleSessionUser(null);
-      }
-      setFirebaseAuthLoaded(true);
-    });
-    return () => unsub();
-  }, []);
-
-  const authUser = staffUser || googleSessionUser;
   const isAuthenticated = Boolean(authUser);
-  const authReady = serverStatusLoaded && firebaseAuthLoaded;
   const activeRole: UserRole = authUser?.role ?? 'production_operator';
   const currentUserName = authUser?.fullName ?? 'مهمان';
-  const hasServerAdminSession = Boolean(authToken && staffUser?.role === 'system_admin');
 
   // Ensure activeSection stays within permitted modules whenever activeRole changes
   useEffect(() => {
@@ -329,82 +265,12 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [isAuthenticated, activeRole, activeSection]);
 
-  // Fetch authoritative staff list when system_admin authenticates with server token
-  const fetchServerUsers = useCallback(async (token: string) => {
-    try {
-      const res = await fetch('/api/auth/users', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { users: EmployeeAccount[] };
-        if (Array.isArray(data.users)) {
-          setState((prev) => ({ ...prev, employees: data.users }));
-        }
-      }
-    } catch {
-      // ignore fetch error
-    }
+  const refreshEmployeesFromDb = useCallback(async () => {
+    const authService = authServiceRef.current;
+    if (!authService) return;
+    const publicEmployees = await authService.listPublicEmployees();
+    setState((prev) => ({ ...prev, employees: publicEmployees }));
   }, []);
-
-  // Real-time Firestore listener for orders when authenticated via Firebase
-  useEffect(() => {
-    if (!firebaseUser) return;
-    const q = query(collection(db, 'orders'), where('ownerId', '==', firebaseUser.uid));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        if (snap.empty) return;
-        setState((prev) => {
-          const existingMap = new Map(prev.orders.map((o) => [o.orderNumber, o]));
-          snap.forEach((d) => {
-            const data = d.data();
-            const orderNum = String(data.orderNumber || '');
-            if (orderNum && !existingMap.has(orderNum)) {
-              existingMap.set(orderNum, {
-                id: d.id,
-                orderNumber: orderNum,
-                registeredDate: new Date().toISOString(),
-                customerId: String(data.customerId || 'cust-1'),
-                customerName: String(data.customerName || ''),
-                productName: String(data.productName || ''),
-                cartonType: String(data.cartonType || 'کارتن آمریکایی'),
-                lengthCm: Number(data.lengthCm || 40),
-                widthCm: Number(data.widthCm || 30),
-                heightCm: Number(data.heightCm || 25),
-                quantity: Number(data.quantity || 1000),
-                boardLayers: data.boardLayers === '5-layer' ? '5-layer' : '3-layer',
-                fluteType: String(data.fluteType || 'BC'),
-                paperComposition: String(data.paperComposition || ''),
-                printType: String(data.printType || 'چاپ فلکسو'),
-                printColors: Number(data.printColors || 2),
-                needsPoster: Boolean(data.needsPoster),
-                needsDiecut: Boolean(data.needsDiecut),
-                needsGluing: Boolean(data.needsGluing),
-                packingType: String(data.packingType || 'تسمه‌کشی ۲۰ تایی'),
-                dueDate: String(data.dueDate || new Date().toISOString()),
-                priority: (data.priority as Order['priority']) || 'normal',
-                status: (data.status as Order['status']) || 'registered',
-                currentStage: (data.currentStage as WorkflowStageKey) || 'order_registered',
-                responsiblePerson: String(data.responsiblePerson || 'مدیر تولید'),
-                technicalNotes: String(data.technicalNotes || ''),
-                stages: buildOrderWorkflow({
-                  needsPoster: Boolean(data.needsPoster),
-                  needsDiecut: Boolean(data.needsDiecut),
-                  needsGluing: Boolean(data.needsGluing),
-                  needsPrint: Number(data.printColors || 0) > 0,
-                }),
-              });
-            }
-          });
-          return { ...prev, orders: Array.from(existingMap.values()) };
-        });
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'orders');
-      }
-    );
-    return () => unsub();
-  }, [firebaseUser]);
 
   const setActiveSection = useCallback(
     (section: NavSectionId) => {
@@ -429,198 +295,116 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeRole, showToast]
   );
 
-  const loginWithCredentials = useCallback(
-    async (identifier: string, password: string): Promise<AuthResult> => {
-      try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ identifier, password }),
-        });
-        const data = (await res.json()) as {
-          token?: string;
-          user?: EmployeeAccount & { username: string };
-          error?: string;
-        };
-        if (!res.ok || !data.token || !data.user) {
-          return { ok: false, error: data.error || 'نام کاربری یا رمز عبور نادرست است.' };
-        }
-        setAuthToken(data.token);
-        setStaffUser({
-          id: data.user.id,
-          username: data.user.username,
-          fullName: data.user.fullName,
-          email: data.user.email,
-          role: data.user.role,
-          department: data.user.department,
-          shift: data.user.shift,
-          authMode: 'staff',
-        });
-        setActiveSectionRaw('dashboard');
-        if (data.user.role === 'system_admin') {
-          await fetchServerUsers(data.token);
-        }
-        showToast(`خوش آمدید، ${data.user.fullName} (${ROLE_LABELS_FA[data.user.role]}).`);
-        return { ok: true };
-      } catch {
-        return { ok: false, error: 'ارتباط با سرور احراز هویت برقرار نشد.' };
-      }
-    },
-    [fetchServerUsers, showToast]
-  );
-
   const bootstrapAdminAccount = useCallback(
-    async (input: { username: string; fullName: string; password: string }): Promise<AuthResult> => {
+    async (input: {
+      username: string;
+      fullName: string;
+      password: string;
+      email?: string;
+    }): Promise<AuthActionResult> => {
+      const authService = authServiceRef.current!;
+      setAuthBusy(true);
       try {
-        const res = await fetch('/api/auth/bootstrap-admin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input),
-        });
-        const data = (await res.json()) as {
-          token?: string;
-          user?: EmployeeAccount & { username: string };
-          error?: string;
-        };
-        if (!res.ok || !data.token || !data.user) {
-          return { ok: false, error: data.error || 'خطا در راه‌اندازی اولیه حساب مدیر کل.' };
+        const res = await authService.bootstrapInitialAdmin(input);
+        if (!res.ok || !res.user) {
+          return { ok: false, error: res.error || 'خطا در راه‌اندازی حساب مدیر کل.' };
         }
+        await refreshEmployeesFromDb();
         setNeedsAdminSetup(false);
-        setAuthToken(data.token);
-        setStaffUser({
-          id: data.user.id,
-          username: data.user.username,
-          fullName: data.user.fullName,
-          email: data.user.email,
-          role: data.user.role,
-          department: data.user.department,
-          shift: data.user.shift,
-          authMode: 'staff',
-        });
+        setAuthUser(toSessionUser(res.user));
         setActiveSectionRaw('dashboard');
-        await fetchServerUsers(data.token);
-        showToast('حساب مدیر کل سیستم با موفقیت راه‌اندازی و فعال شد.');
+        showToast('حساب مدیر کل با رمز عبور رمزنگاری‌شده در دیتابیس داخلی ذخیره شد.');
         return { ok: true };
-      } catch {
-        return { ok: false, error: 'ارتباط با سرور برقرار نشد.' };
+      } finally {
+        setAuthBusy(false);
       }
     },
-    [fetchServerUsers, showToast]
+    [refreshEmployeesFromDb, showToast]
   );
 
-  const signInGoogle = useCallback(async () => {
-    setAuthBusy(true);
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      if (cred.user) {
-        const userRef = doc(db, 'users', cred.user.uid);
-        try {
-          await setDoc(
-            userRef,
-            {
-              uid: cred.user.uid,
-              fullName: (cred.user.displayName || 'کاربر کارتن محمد').slice(0, 120),
-              email: (cred.user.email || 'user@kartonmohammad.ir').slice(0, 160),
-              phone: '061-42240000',
-              role: cred.user.email === 'mmdgptt@gmail.com' ? 'system_admin' : 'production_operator',
-              department: 'کارخانه کارتن محمد دزفول',
-              active: true,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true }
-          );
-        } catch {
-          // Existing user profile may block role change; safe to proceed
+  const loginWithCredentials = useCallback(
+    async (identifier: string, password: string): Promise<AuthActionResult> => {
+      const authService = authServiceRef.current!;
+      setAuthBusy(true);
+      try {
+        const res = await authService.authenticate(identifier, password);
+        if (!res.ok || !res.user) {
+          return { ok: false, error: res.error || 'ورود ناموفق بود.' };
         }
+        await refreshEmployeesFromDb();
+        setAuthUser(toSessionUser(res.user));
         setActiveSectionRaw('dashboard');
-        showToast('ورود با حساب گوگل و اتصال به پایگاه داده ابری انجام شد.');
+        showToast(`خوش آمدید، ${res.user.fullName} (${ROLE_LABELS_FA[res.user.role]}).`);
+        return { ok: true };
+      } finally {
+        setAuthBusy(false);
       }
-    } catch (err) {
-      showToast(
-        err instanceof Error ? `خطا در ورود با گوگل: ${err.message}` : 'خطا در ورود با حساب گوگل',
-        'error'
-      );
-    } finally {
-      setAuthBusy(false);
-    }
-  }, [showToast]);
+    },
+    [refreshEmployeesFromDb, showToast]
+  );
 
-  const logout = useCallback(async () => {
-    const tokenToRevoke = authToken;
-    setAuthToken(null);
-    setStaffUser(null);
+  const registerAccount = useCallback(
+    async (input: {
+      username: string;
+      fullName: string;
+      email?: string;
+      department: string;
+      shift: ShiftType;
+      password: string;
+    }): Promise<AuthActionResult> => {
+      const authService = authServiceRef.current!;
+      setAuthBusy(true);
+      try {
+        const res = await authService.registerSelfAccount(input);
+        if (!res.ok || !res.user) {
+          return { ok: false, error: res.error || 'ثبت‌نام ناموفق بود.' };
+        }
+        await refreshEmployeesFromDb();
+        setAuthUser(toSessionUser(res.user));
+        setActiveSectionRaw('dashboard');
+        showToast('حساب کاربری با موفقیت در دیتابیس داخلی ثبت شد و ورود انجام گردید.');
+        return { ok: true };
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [refreshEmployeesFromDb, showToast]
+  );
+
+  const logout = useCallback(() => {
+    setAuthUser(null);
     setActiveSectionRaw('dashboard');
-    if (tokenToRevoke) {
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${tokenToRevoke}` },
-      }).catch(() => {
-        // ignore network error during logout
-      });
-    }
-    if (firebaseUser) {
-      await signOut(auth);
-    }
-    await refreshAuthStatus();
     showToast('با موفقیت از حساب کاربری خارج شدید.', 'info');
-  }, [authToken, firebaseUser, refreshAuthStatus, showToast]);
+  }, [showToast]);
 
   const createStaffUser = useCallback(
     async (input: {
       username: string;
       fullName: string;
-      email: string;
+      email?: string;
       phone: string;
       role: UserRole;
       department: string;
       shift: ShiftType;
       password: string;
-    }): Promise<AuthResult> => {
-      if (authToken) {
-        try {
-          const res = await fetch('/api/auth/users', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${authToken}`,
-            },
-            body: JSON.stringify(input),
-          });
-          const data = (await res.json()) as { user?: EmployeeAccount; error?: string };
-          if (!res.ok || !data.user) {
-            showToast(data.error || 'خطا در ایجاد حساب کاربری.', 'error');
-            return { ok: false, error: data.error };
-          }
-          setState((prev) => ({ ...prev, employees: [data.user!, ...prev.employees] }));
-          showToast(`حساب کاربری «${data.user.fullName}» با نام کاربری ${data.user.username} ایجاد شد.`);
-          return { ok: true };
-        } catch {
-          return { ok: false, error: 'ارتباط با سرور برقرار نشد.' };
-        }
+    }): Promise<AuthActionResult> => {
+      if (!authUser || activeRole !== 'system_admin') {
+        return { ok: false, error: 'فقط مدیر کل سیستم مجوز ایجاد حساب کاربری جدید را دارد.' };
       }
-      // Fallback when signed in only via Google without server staff token
-      const fallbackEmp: EmployeeAccount = {
-        id: `emp_${Date.now()}`,
-        username: input.username,
-        fullName: input.fullName,
-        email: input.email,
-        phone: input.phone || '0916-000-0000',
-        role: input.role,
-        department: input.department,
-        shift: input.shift,
-        active: true,
-        hasPassword: false,
-        lastLogin: new Date().toISOString(),
-      };
-      setState((prev) => ({ ...prev, employees: [fallbackEmp, ...prev.employees] }));
+      const authService = authServiceRef.current!;
+      const res = await authService.createStaffByAdmin(authUser.id, input);
+      if (!res.ok || !res.user) {
+        const msg = res.error || 'خطا در ایجاد حساب کاربری.';
+        showToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+      await refreshEmployeesFromDb();
       showToast(
-        `پروفایل «${input.fullName}» در فهرست ذخیره شد. برای فعال‌سازی رمز ورود کارمندان، با حساب مدیر کل سامانه وارد شوید.`,
-        'info'
+        `حساب «${res.user.fullName}» با نام کاربری ${res.user.username} و نقش «${ROLE_LABELS_FA[res.user.role]}» در دیتابیس داخلی ذخیره شد.`
       );
       return { ok: true };
     },
-    [authToken, showToast]
+    [authUser, activeRole, refreshEmployeesFromDb, showToast]
   );
 
   const updateStaffUser = useCallback(
@@ -629,133 +413,40 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updates: {
         role?: UserRole;
         active?: boolean;
-        password?: string;
         department?: string;
         shift?: ShiftType;
+        password?: string;
       }
-    ): Promise<AuthResult> => {
-      if (authToken) {
-        try {
-          const res = await fetch(`/api/auth/users/${encodeURIComponent(id)}`, {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${authToken}`,
-            },
-            body: JSON.stringify(updates),
-          });
-          const data = (await res.json()) as { user?: EmployeeAccount; error?: string };
-          if (!res.ok || !data.user) {
-            showToast(data.error || 'خطا در به‌روزرسانی اطلاعات کاربر.', 'error');
-            return { ok: false, error: data.error };
-          }
-          setState((prev) => ({
-            ...prev,
-            employees: prev.employees.map((e) => (e.id === id ? data.user! : e)),
-          }));
-          showToast('تغییرات حساب کاربری با موفقیت اعمال شد.');
-          return { ok: true };
-        } catch {
-          return { ok: false, error: 'ارتباط با سرور برقرار نشد.' };
-        }
+    ): Promise<AuthActionResult> => {
+      if (!authUser || activeRole !== 'system_admin') {
+        return { ok: false, error: 'فقط مدیر کل سیستم مجوز ویرایش کاربران را دارد.' };
       }
-      setState((prev) => ({
-        ...prev,
-        employees: prev.employees.map((e) =>
-          e.id === id
-            ? {
-                ...e,
-                role: updates.role ?? e.role,
-                active: updates.active ?? e.active,
-                department: updates.department ?? e.department,
-                shift: updates.shift ?? e.shift,
-              }
-            : e
-        ),
-      }));
-      showToast('اطلاعات کارمند به‌روزرسانی شد.');
+      const authService = authServiceRef.current!;
+      const res = await authService.updateStaffByAdmin(authUser.id, id, updates);
+      if (!res.ok) {
+        const msg = res.error || 'خطا در به‌روزرسانی اطلاعات کاربر.';
+        showToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+      await refreshEmployeesFromDb();
+      showToast(
+        updates.password
+          ? 'رمز عبور جدید به‌صورت رمزنگاری‌شده در دیتابیس داخلی ذخیره شد.'
+          : 'سطح دسترسی و وضعیت کارمند در دیتابیس داخلی به‌روزرسانی شد.'
+      );
       return { ok: true };
     },
-    [authToken, showToast]
+    [authUser, activeRole, refreshEmployeesFromDb, showToast]
   );
-
-  const syncSeedToCloud = useCallback(async () => {
-    if (!firebaseUser) {
-      showToast('برای همگام‌سازی ابری ابتدا با حساب گوگل وارد شوید.', 'error');
-      return;
-    }
-    try {
-      for (const customer of state.customers) {
-        await setDoc(doc(db, 'customers', customer.id), {
-          companyName: customer.companyName.slice(0, 160),
-          contactName: customer.contactName.slice(0, 120),
-          phone: customer.phone.slice(0, 32),
-          address: customer.address.slice(0, 300),
-          activityType: customer.activityType.slice(0, 120),
-          notes: (customer.notes || '').slice(0, 600),
-          ownerId: firebaseUser.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      for (const order of state.orders) {
-        await setDoc(doc(db, 'orders', order.id), {
-          orderNumber: order.orderNumber,
-          customerId: order.customerId,
-          customerName: order.customerName.slice(0, 160),
-          productName: order.productName.slice(0, 160),
-          cartonType: order.cartonType.slice(0, 80),
-          lengthCm: order.lengthCm,
-          widthCm: order.widthCm,
-          heightCm: order.heightCm,
-          quantity: order.quantity,
-          boardLayers: order.boardLayers,
-          fluteType: order.fluteType.slice(0, 30),
-          paperComposition: order.paperComposition.slice(0, 180),
-          printType: order.printType.slice(0, 60),
-          printColors: order.printColors,
-          needsPoster: order.needsPoster,
-          needsDiecut: order.needsDiecut,
-          needsGluing: order.needsGluing,
-          packingType: order.packingType.slice(0, 80),
-          dueDate: order.dueDate.slice(0, 32),
-          priority: order.priority,
-          status: order.status,
-          currentStage: order.currentStage,
-          responsiblePerson: order.responsiblePerson.slice(0, 120),
-          technicalNotes: (order.technicalNotes || '').slice(0, 800),
-          ownerId: firebaseUser.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      showToast('اطلاعات مشتریان و سفارشات با موفقیت در پایگاه داده ابری ذخیره شد.');
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'orders');
-    }
-  }, [firebaseUser, state.customers, state.orders, showToast]);
 
   const addCustomer = useCallback(
     (input: Omit<Customer, 'id' | 'createdAt'>) => {
       const id = `cust_${Date.now()}`;
       const newCustomer: Customer = { ...input, id, createdAt: new Date().toISOString() };
       setState((prev) => ({ ...prev, customers: [newCustomer, ...prev.customers] }));
-      if (firebaseUser) {
-        setDoc(doc(db, 'customers', id), {
-          companyName: input.companyName.slice(0, 160),
-          contactName: input.contactName.slice(0, 120),
-          phone: input.phone.slice(0, 32),
-          address: input.address.slice(0, 300),
-          activityType: input.activityType.slice(0, 120),
-          notes: (input.notes || '').slice(0, 600),
-          ownerId: firebaseUser.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }).catch((err) => handleFirestoreError(err, OperationType.CREATE, `customers/${id}`));
-      }
-      showToast(`مشتری «${input.companyName}» با موفقیت ثبت شد.`);
+      showToast(`مشتری «${input.companyName}» در دیتابیس داخلی ثبت شد.`);
     },
-    [firebaseUser, showToast]
+    [showToast]
   );
 
   const addOrder = useCallback(
@@ -803,41 +494,10 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ]
           : prev.posterTracks,
       }));
-      if (firebaseUser) {
-        setDoc(doc(db, 'orders', id), {
-          orderNumber,
-          customerId: input.customerId,
-          customerName: input.customerName.slice(0, 160),
-          productName: input.productName.slice(0, 160),
-          cartonType: input.cartonType.slice(0, 80),
-          lengthCm: input.lengthCm,
-          widthCm: input.widthCm,
-          heightCm: input.heightCm,
-          quantity: input.quantity,
-          boardLayers: input.boardLayers,
-          fluteType: input.fluteType.slice(0, 30),
-          paperComposition: input.paperComposition.slice(0, 180),
-          printType: input.printType.slice(0, 60),
-          printColors: input.printColors,
-          needsPoster: input.needsPoster,
-          needsDiecut: input.needsDiecut,
-          needsGluing: input.needsGluing,
-          packingType: input.packingType.slice(0, 80),
-          dueDate: input.dueDate.slice(0, 32),
-          priority: input.priority,
-          status: 'registered',
-          currentStage: 'production_planning',
-          responsiblePerson: input.responsiblePerson.slice(0, 120),
-          technicalNotes: (input.technicalNotes || '').slice(0, 800),
-          ownerId: firebaseUser.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }).catch((err) => handleFirestoreError(err, OperationType.CREATE, `orders/${id}`));
-      }
       showToast(`سفارش ${orderNumber} با موفقیت ثبت و در چرخه تولید قرار گرفت.`);
       return newOrder;
     },
-    [state.orders, firebaseUser, showToast]
+    [state.orders, showToast]
   );
 
   const updateOrderStage = useCallback(
@@ -881,16 +541,6 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
             }
           }
-          if (firebaseUser) {
-            updateDoc(doc(db, 'orders', orderId), {
-              status: nextOrderStatus,
-              currentStage: nextCurrentStage,
-              responsiblePerson: (responsible || ord.responsiblePerson).slice(0, 120),
-              updatedAt: serverTimestamp(),
-            }).catch(() => {
-              // ignore if local-only seed document not yet pushed to cloud
-            });
-          }
           return {
             ...ord,
             stages: updatedStages,
@@ -903,7 +553,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }));
       showToast('وضعیت مرحله سفارش با موفقیت به‌روزرسانی شد.');
     },
-    [firebaseUser, showToast]
+    [showToast]
   );
 
   const updateOrderPlan = useCallback(
@@ -1270,47 +920,28 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [showToast]
   );
 
-  const addEmployee = useCallback(
-    (emp: Omit<EmployeeAccount, 'id' | 'lastLogin'>) => {
-      setState((prev) => ({
-        ...prev,
-        employees: [{ ...emp, id: `emp_${Date.now()}`, lastLogin: new Date().toISOString() }, ...prev.employees],
-      }));
-      showToast(`حساب کاربری «${emp.fullName}» ایجاد شد.`);
-    },
-    [showToast]
-  );
-
-  const toggleEmployeeActive = useCallback(
-    (id: string) => {
-      const target = state.employees.find((e) => e.id === id);
-      if (!target) return;
-      void updateStaffUser(id, { active: !target.active });
-    },
-    [state.employees, updateStaffUser]
-  );
-
   const updateSettings = useCallback(
     (updates: Partial<ErpSettings>) => {
       setState((prev) => ({ ...prev, settings: { ...prev.settings, ...updates } }));
-      showToast('تنظیمات سامانه ذخیره شد.');
+      showToast('تنظیمات سامانه در دیتابیس داخلی ذخیره شد.');
     },
     [showToast]
   );
 
   const importBackupState = useCallback(
     (newState: ErpState) => {
-      setState(newState);
-      showToast('نسخه پشتیبان با موفقیت بازیابی شد.');
+      // Preserve authoritative local user accounts & credentials from IndexedDB
+      setState((prev) => ({ ...newState, employees: prev.employees }));
+      showToast('داده‌های عملیاتی نسخه پشتیبان با موفقیت در دیتابیس داخلی بازیابی شد.');
     },
     [showToast]
   );
 
   const resetDemoData = useCallback(() => {
     const fresh = createInitialSeedData();
-    setState(fresh);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-    showToast('داده‌های سامانه به وضعیت استاندارد کارخانه بازنشانی شد.', 'info');
+    // Preserve registered local user accounts in IndexedDB when resetting operational demo data
+    setState((prev) => ({ ...fresh, employees: prev.employees }));
+    showToast('داده‌های عملیاتی کارخانه بازنشانی شد (حساب‌های کاربری محفوظ ماندند).', 'info');
   }, [showToast]);
 
   return (
@@ -1327,17 +958,14 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         authUser,
         activeRole,
         currentUserName,
-        firebaseUser,
-        cloudStatus,
+        dbStatus,
         authBusy,
-        hasServerAdminSession,
         toast,
         showToast,
-        loginWithCredentials,
         bootstrapAdminAccount,
-        signInGoogle,
+        loginWithCredentials,
+        registerAccount,
         logout,
-        syncSeedToCloud,
         createStaffUser,
         updateStaffUser,
         addCustomer,
@@ -1358,8 +986,6 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addDowntimeLog,
         resolveDowntime,
         addShiftReport,
-        addEmployee,
-        toggleEmployeeActive,
         updateSettings,
         importBackupState,
         resetDemoData,

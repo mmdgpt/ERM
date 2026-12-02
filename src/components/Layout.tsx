@@ -23,9 +23,8 @@ import {
   Search,
   Menu,
   X,
-  LogIn,
   LogOut,
-  Cloud,
+  Database,
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
@@ -121,10 +120,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     authUser,
     activeRole,
     currentUserName,
-    firebaseUser,
-    cloudStatus,
-    authBusy,
-    signInGoogle,
     logout,
     toast,
     showToast,
@@ -200,9 +195,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
           <span
             className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-white/10 text-blue-100 shrink-0"
-            title="وضعیت نشست"
+            title="دیتابیس داخلی آفلاین"
           >
-            {cloudStatus === 'synced' ? 'ابری متصل' : 'نشست امن'}
+            دیتابیس داخلی
           </span>
         </div>
       </div>
@@ -339,21 +334,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </span>
             </div>
 
-            {firebaseUser ? (
+            {authUser && (
               <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 whitespace-nowrap shrink-0">
-                <Cloud className="w-3.5 h-3.5 text-emerald-600" />
-                <span>{firebaseUser.email?.split('@')[0]}</span>
+                <Database className="w-3.5 h-3.5 text-emerald-600" />
+                <span dir="ltr" className="font-mono">@{authUser.username}</span>
               </span>
-            ) : (
-              <button
-                type="button"
-                onClick={signInGoogle}
-                disabled={authBusy}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-[#0D2854] text-xs font-semibold hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
-              >
-                <LogIn className="w-3.5 h-3.5 text-[#1976D2]" />
-                <span>{authBusy ? 'در حال اتصال...' : 'اتصال ابری گوگل'}</span>
-              </button>
             )}
 
             <button

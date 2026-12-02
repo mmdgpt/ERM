@@ -1,13 +1,25 @@
 import React, { useRef, useState } from 'react';
-import { UserPlus, CloudUpload, Download, Upload, RotateCcw, Shield, KeyRound, Check } from 'lucide-react';
+import {
+  UserPlus,
+  Download,
+  Upload,
+  RotateCcw,
+  Shield,
+  KeyRound,
+  Check,
+  Database,
+  AlertCircle,
+} from 'lucide-react';
 import { useErp } from '../context/ErpContext';
 import { ROLE_DESCRIPTIONS_FA, ROLE_LABELS_FA, SHIFT_LABELS_FA } from '../utils/erpLogic';
 import { exportJsonBackup } from '../utils/exportUtils';
 import { formatJalaliDate } from '../utils/jalali';
+import { STAFF_LOGIN_DOMAIN } from '../utils/authHelpers';
 import type { ErpState, ShiftType, UserRole } from '../types/erp';
 
 export const UsersView: React.FC = () => {
-  const { state, authUser, hasServerAdminSession, createStaffUser, updateStaffUser } = useErp();
+  const { state, authUser, createStaffUser, updateStaffUser } = useErp();
+
   const [form, setForm] = useState({
     username: '',
     fullName: '',
@@ -19,20 +31,25 @@ export const UsersView: React.FC = () => {
     password: '',
   });
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [pwdEditId, setPwdEditId] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState('');
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.username.trim() || !form.fullName.trim() || !form.email.trim() || form.password.length < 6) {
+    setFormError(null);
+
+    if (!form.username.trim() || !form.fullName.trim() || form.password.length < 6) {
+      setFormError('نام کاربری، نام کامل و رمز عبور (حداقل ۶ کاراکتر) الزامی است.');
       return;
     }
+
     setSubmitting(true);
     try {
       const res = await createStaffUser({
         username: form.username.trim(),
         fullName: form.fullName.trim(),
-        email: form.email.trim(),
+        email: form.email.trim() || undefined,
         phone: form.phone.trim() || '0916-000-0000',
         role: form.role,
         department: form.department.trim(),
@@ -50,6 +67,8 @@ export const UsersView: React.FC = () => {
           shift: 'morning',
           password: '',
         });
+      } else {
+        setFormError(res.error || 'خطا در ایجاد حساب کاربری.');
       }
     } finally {
       setSubmitting(false);
@@ -69,16 +88,15 @@ export const UsersView: React.FC = () => {
     <div className="space-y-5">
       {/* Role Permissions Matrix */}
       <section className="bg-white border border-slate-200 rounded-xl p-5">
-        <div className="flex items-center justify-between gap-2 text-[#0D2854] mb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[#0D2854] mb-3">
           <div className="flex items-center gap-2">
             <Shield className="w-5 h-5" />
             <h2 className="text-sm font-extrabold">ماتریس سطوح دسترسی سازمانی (RBAC)</h2>
           </div>
-          {!hasServerAdminSession && (
-            <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
-              برای مدیریت رمز عبور کارکنان، با حساب مدیر کل سامانه وارد شوید
-            </span>
-          )}
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+            <Database className="w-3.5 h-3.5 text-emerald-600" />
+            ذخیره‌شده در دیتابیس داخلی آفلاین (IndexedDB)
+          </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           {(['system_admin', 'factory_manager', 'production_operator', 'warehouse_keeper'] as UserRole[]).map(
@@ -92,20 +110,35 @@ export const UsersView: React.FC = () => {
         </div>
       </section>
 
-      {/* Add Employee Account with Login Credentials */}
+      {/* Add Employee Account directly into Local IndexedDB */}
       <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 text-xs">
         <div>
           <h3 className="text-sm font-extrabold text-[#0D2854]">
-            ایجاد حساب کاربری و رمز ورود برای کارمند جدید
+            ثبت نام کاربری، رمز عبور و سطح دسترسی کارمند جدید در دیتابیس داخلی
           </h3>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            پس از ایجاد حساب، کارمند می‌تواند بلافاصله با نام کاربری و رمز عبور خود در صفحه ورود وارد سامانه شود.
+            رمز عبور با الگوریتم رمزنگاری امن (PBKDF2) و به‌همراه نام کاربری و نقش فرد مستقیماً در
+            دیتابیس داخلی سامانه ذخیره می‌شود.
           </p>
         </div>
+
+        {formError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800"
+          >
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <span>{formError}</span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">نام کاربری ورود (انگلیسی) *</label>
+            <label htmlFor="staff-username" className="block font-semibold text-slate-700 mb-1">
+              نام کاربری ورود (انگلیسی) *
+            </label>
             <input
+              id="staff-username"
               type="text"
               required
               dir="ltr"
@@ -116,8 +149,11 @@ export const UsersView: React.FC = () => {
             />
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">رمز عبور ورود (حداقل ۶ کاراکتر) *</label>
+            <label htmlFor="staff-password" className="block font-semibold text-slate-700 mb-1">
+              رمز عبور ورود (حداقل ۶ کاراکتر) *
+            </label>
             <input
+              id="staff-password"
               type="password"
               required
               minLength={6}
@@ -129,8 +165,11 @@ export const UsersView: React.FC = () => {
             />
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">نام و نام خانوادگی *</label>
+            <label htmlFor="staff-fullname" className="block font-semibold text-slate-700 mb-1">
+              نام و نام خانوادگی *
+            </label>
             <input
+              id="staff-fullname"
               type="text"
               required
               value={form.fullName}
@@ -139,19 +178,25 @@ export const UsersView: React.FC = () => {
             />
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">ایمیل سازمانی / گوگل *</label>
+            <label htmlFor="staff-email" className="block font-semibold text-slate-700 mb-1">
+              ایمیل سازمانی (اختیاری)
+            </label>
             <input
+              id="staff-email"
               type="email"
-              required
               dir="ltr"
+              placeholder={`${form.username.trim().toLowerCase() || 'username'}@${STAFF_LOGIN_DOMAIN}`}
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-left"
             />
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">شماره تماس</label>
+            <label htmlFor="staff-phone" className="block font-semibold text-slate-700 mb-1">
+              شماره تماس
+            </label>
             <input
+              id="staff-phone"
               type="text"
               dir="ltr"
               value={form.phone}
@@ -160,8 +205,11 @@ export const UsersView: React.FC = () => {
             />
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">سطح دسترسی (نقش) *</label>
+            <label htmlFor="staff-role" className="block font-semibold text-slate-700 mb-1">
+              سطح دسترسی (نقش) *
+            </label>
             <select
+              id="staff-role"
               value={form.role}
               onChange={(e) => setForm({ ...form, role: e.target.value as UserRole })}
               className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white"
@@ -174,8 +222,11 @@ export const UsersView: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">واحد سازمانی</label>
+            <label htmlFor="staff-department" className="block font-semibold text-slate-700 mb-1">
+              واحد سازمانی
+            </label>
             <input
+              id="staff-department"
               type="text"
               value={form.department}
               onChange={(e) => setForm({ ...form, department: e.target.value })}
@@ -183,8 +234,11 @@ export const UsersView: React.FC = () => {
             />
           </div>
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">شیفت کاری</label>
+            <label htmlFor="staff-shift" className="block font-semibold text-slate-700 mb-1">
+              شیفت کاری
+            </label>
             <select
+              id="staff-shift"
               value={form.shift}
               onChange={(e) => setForm({ ...form, shift: e.target.value as ShiftType })}
               className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white"
@@ -202,7 +256,7 @@ export const UsersView: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#0D2854] hover:bg-[#163E7A] text-white font-bold disabled:opacity-60"
           >
             <UserPlus className="w-4 h-4" />
-            {submitting ? 'در حال ایجاد...' : 'ایجاد حساب و رمز ورود کارمند'}
+            {submitting ? 'در حال ذخیره در دیتابیس...' : 'ایجاد حساب در دیتابیس داخلی'}
           </button>
         </div>
       </form>
@@ -217,7 +271,7 @@ export const UsersView: React.FC = () => {
                 <th className="py-3 px-3">ایمیل / تلفن</th>
                 <th className="py-3 px-3">سطح دسترسی (نقش)</th>
                 <th className="py-3 px-3">واحد و شیفت</th>
-                <th className="py-3 px-3">رمز ورود</th>
+                <th className="py-3 px-3">رمز عبور (دیتابیس داخلی)</th>
                 <th className="py-3 px-3">آخرین ورود</th>
                 <th className="py-3 px-3">وضعیت</th>
               </tr>
@@ -272,7 +326,7 @@ export const UsersView: React.FC = () => {
                             onClick={() => void handleSavePassword(emp.id)}
                             disabled={newPassword.length < 6}
                             className="p-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"
-                            title="ذخیره رمز"
+                            title="ذخیره رمز در دیتابیس"
                           >
                             <Check className="w-3.5 h-3.5" />
                           </button>
@@ -296,7 +350,7 @@ export const UsersView: React.FC = () => {
                                 : 'bg-amber-50 text-amber-800'
                             }`}
                           >
-                            {emp.hasPassword ? 'فعال' : 'تعیین نشده'}
+                            {emp.hasPassword ? 'فعال (رمزنگاری‌شده)' : 'تعیین نشده'}
                           </span>
                           <button
                             type="button"
@@ -342,9 +396,6 @@ export const SettingsView: React.FC = () => {
     updateSettings,
     importBackupState,
     resetDemoData,
-    firebaseUser,
-    signInGoogle,
-    syncSeedToCloud,
     showToast,
   } = useErp();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -422,33 +473,18 @@ export const SettingsView: React.FC = () => {
         </label>
       </section>
 
-      {/* Cloud Database Sync & Local Backup / Restore */}
+      {/* Internal Offline Database Backup / Restore */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-        <h3 className="text-sm font-extrabold text-[#0D2854]">پشتیبان‌گیری و همگام‌سازی پایگاه داده ابری (Firebase Firestore)</h3>
+        <div className="flex items-center gap-2 text-[#0D2854]">
+          <Database className="w-5 h-5 text-[#1976D2]" />
+          <h3 className="text-sm font-extrabold">پشتیبان‌گیری و بازیابی پایگاه داده داخلی (حالت آفلاین)</h3>
+        </div>
         <p className="text-xs text-slate-600 leading-relaxed">
-          با ورود از طریق حساب گوگل، تمام مشتریان و سفارشات به پایگاه داده ابری متصل و همگام می‌شوند. همچنین می‌توانید در هر لحظه نسخه پشتیبان کامل JSON دریافت یا بازیابی کنید.
+          تمامی اطلاعات مشتریان، سفارشات، انبار کاغذ و ورق، گزارش‌های تولید و حساب‌های کاربری به‌صورت
+          آفلاین در دیتابیس داخلی (IndexedDB) ذخیره می‌شوند. می‌توانید در هر لحظه فایل پشتیبان JSON دریافت
+          یا بازیابی کنید.
         </p>
         <div className="flex flex-wrap items-center gap-3">
-          {firebaseUser ? (
-            <button
-              type="button"
-              onClick={syncSeedToCloud}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1976D2] text-white text-xs font-bold hover:bg-[#1565C0]"
-            >
-              <CloudUpload className="w-4 h-4" />
-              همگام‌سازی کامل داده‌ها با پایگاه داده ابری
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={signInGoogle}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0D2854] text-white text-xs font-bold hover:bg-[#163E7A]"
-            >
-              <CloudUpload className="w-4 h-4" />
-              ورود با گوگل برای اتصال ابری
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() =>
