@@ -1,0 +1,6 @@
+{
+  "name": "KARTON MOHAMMAD ERP — کارتن محمد دزفول",
+  "description": "سامانه جامع مدیریت یکپارچه تولید، انبار کاغذ و ورق، سفارشات مشتریان، کنترل کیفیت، ضایعات، توقف خطوط و رهگیری عملیات کارخانه کارتن محمد دزفول.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

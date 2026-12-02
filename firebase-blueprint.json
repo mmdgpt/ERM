@@ -1,0 +1,305 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator registry document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Factory employee account and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "role": { "type": "string", "enum": ["system_admin", "factory_manager", "production_operator", "warehouse_keeper"] },
+        "department": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "role", "department", "active", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "B2B customer profile for Karton Mohammad Dezful.",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "contactName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 300 },
+        "activityType": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyName", "contactName", "phone", "address", "activityType", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer carton manufacturing order with configurable workflow stages.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 40, "pattern": "^KM-[0-9]{4}-[0-9]{3,5}$" },
+        "customerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "productName": { "type": "string", "maxLength": 160 },
+        "cartonType": { "type": "string", "maxLength": 80 },
+        "lengthCm": { "type": "number" },
+        "widthCm": { "type": "number" },
+        "heightCm": { "type": "number" },
+        "quantity": { "type": "number" },
+        "boardLayers": { "type": "string", "enum": ["3-layer", "5-layer"] },
+        "fluteType": { "type": "string", "maxLength": 30 },
+        "paperComposition": { "type": "string", "maxLength": 180 },
+        "printType": { "type": "string", "maxLength": 60 },
+        "printColors": { "type": "number" },
+        "needsPoster": { "type": "boolean" },
+        "needsDiecut": { "type": "boolean" },
+        "needsGluing": { "type": "boolean" },
+        "packingType": { "type": "string", "maxLength": 80 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "priority": { "type": "string", "enum": ["normal", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["registered", "planned", "in_production", "paused", "completed", "delivered"] },
+        "currentStage": { "type": "string", "maxLength": 40 },
+        "responsiblePerson": { "type": "string", "maxLength": 120 },
+        "technicalNotes": { "type": "string", "maxLength": 800 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "customerId", "customerName", "productName", "quantity", "boardLayers", "priority", "status", "currentStage", "ownerId", "createdAt", "updatedAt"]
+    },
+    "PaperRoll": {
+      "title": "PaperRoll",
+      "description": "Paper roll inventory covering purchased, in-house produced, and partial rolls.",
+      "type": "object",
+      "properties": {
+        "rollCode": { "type": "string", "maxLength": 48 },
+        "sourceType": { "type": "string", "enum": ["purchased", "in_house", "partial"] },
+        "paperType": { "type": "string", "enum": ["fluting", "testliner", "kraftliner", "p_kraft", "semi_kraft", "white_top"] },
+        "grammage": { "type": "number" },
+        "widthCm": { "type": "number" },
+        "initialWeightKg": { "type": "number" },
+        "consumedWeightKg": { "type": "number" },
+        "remainingWeightKg": { "type": "number" },
+        "batchNumber": { "type": "string", "maxLength": 64 },
+        "parentRollCode": { "type": "string", "maxLength": 48 },
+        "supplierOrMachine": { "type": "string", "maxLength": 120 },
+        "warehouseLocation": { "type": "string", "maxLength": 80 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "qcStatus": { "type": "string", "enum": ["approved", "pending", "rejected"] },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rollCode", "sourceType", "paperType", "grammage", "widthCm", "initialWeightKg", "remainingWeightKg", "warehouseLocation", "ownerId", "createdAt", "updatedAt"]
+    },
+    "PaperMovement": {
+      "title": "PaperMovement",
+      "description": "Audit log of all paper warehouse transactions.",
+      "type": "object",
+      "properties": {
+        "rollId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rollCode": { "type": "string", "maxLength": 48 },
+        "movementType": { "type": "string", "enum": ["inbound", "outbound", "allocation", "transfer", "production_consume", "production_return", "waste", "partial_balance", "manager_adjustment"] },
+        "weightKg": { "type": "number" },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "recordedBy": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rollId", "rollCode", "movementType", "weightKg", "recordedBy", "ownerId", "createdAt"]
+    },
+    "SheetBatch": {
+      "title": "SheetBatch",
+      "description": "Produced corrugated sheet stack tracked by order, customer, and stage.",
+      "type": "object",
+      "properties": {
+        "batchCode": { "type": "string", "maxLength": 48 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "sheetType": { "type": "string", "maxLength": 80 },
+        "allocationType": { "type": "string", "enum": ["allocated", "stock_ready", "semi_finished"] },
+        "dimensions": { "type": "string", "maxLength": 64 },
+        "producedQty": { "type": "number" },
+        "goodQty": { "type": "number" },
+        "wasteQty": { "type": "number" },
+        "remainingQty": { "type": "number" },
+        "machine": { "type": "string", "maxLength": 80 },
+        "shift": { "type": "string", "enum": ["morning", "evening", "night"] },
+        "operator": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 80 },
+        "currentStage": { "type": "string", "maxLength": 40 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["batchCode", "orderNumber", "customerName", "allocationType", "producedQty", "goodQty", "wasteQty", "remainingQty", "currentStage", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ProductionOperation": {
+      "title": "ProductionOperation",
+      "description": "Unified operational log for corrugator, cutting, flexo, diecut, gluing, and packing stages.",
+      "type": "object",
+      "properties": {
+        "unit": { "type": "string", "enum": ["corrugator", "cutting", "flexo", "poster_install", "diecut", "gluing", "packing"] },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "machine": { "type": "string", "maxLength": 80 },
+        "shift": { "type": "string", "enum": ["morning", "evening", "night"] },
+        "operator": { "type": "string", "maxLength": 120 },
+        "supervisor": { "type": "string", "maxLength": 120 },
+        "inputQty": { "type": "number" },
+        "plannedQty": { "type": "number" },
+        "actualQty": { "type": "number" },
+        "goodQty": { "type": "number" },
+        "wasteQty": { "type": "number" },
+        "shortageQty": { "type": "number" },
+        "shortageReason": { "type": "string", "maxLength": 120 },
+        "downtimeMinutes": { "type": "number" },
+        "downtimeReason": { "type": "string", "maxLength": 120 },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["unit", "orderNumber", "machine", "shift", "operator", "actualQty", "goodQty", "wasteQty", "shortageQty", "ownerId", "createdAt"]
+    },
+    "QualityInspection": {
+      "title": "QualityInspection",
+      "description": "Quality control inspection record for an order.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "inspector": { "type": "string", "maxLength": 120 },
+        "result": { "type": "string", "enum": ["approved", "rejected", "rework_needed"] },
+        "notes": { "type": "string", "maxLength": 600 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "customerName", "inspector", "result", "ownerId", "createdAt"]
+    },
+    "DeliveryRecord": {
+      "title": "DeliveryRecord",
+      "description": "Customer order delivery dispatch note.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "voucherNumber": { "type": "string", "maxLength": 48 },
+        "requestedQty": { "type": "number" },
+        "deliveredQty": { "type": "number" },
+        "remainingQty": { "type": "number" },
+        "deliveredBy": { "type": "string", "maxLength": 120 },
+        "receivedBy": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "customerName", "voucherNumber", "deliveredQty", "deliveredBy", "receivedBy", "ownerId", "createdAt"]
+    },
+    "DowntimeLog": {
+      "title": "DowntimeLog",
+      "description": "Machine breakdown and production line stoppage record.",
+      "type": "object",
+      "properties": {
+        "unit": { "type": "string", "maxLength": 60 },
+        "machine": { "type": "string", "maxLength": 80 },
+        "shift": { "type": "string", "enum": ["morning", "evening", "night"] },
+        "cause": { "type": "string", "maxLength": 120 },
+        "durationMinutes": { "type": "number" },
+        "resolved": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["unit", "machine", "shift", "cause", "durationMinutes", "resolved", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ShiftReport": {
+      "title": "ShiftReport",
+      "description": "Shift handover and daily factory logbook record.",
+      "type": "object",
+      "properties": {
+        "shift": { "type": "string", "enum": ["morning", "evening", "night"] },
+        "unit": { "type": "string", "maxLength": 60 },
+        "machine": { "type": "string", "maxLength": 80 },
+        "supervisor": { "type": "string", "maxLength": 120 },
+        "totalOutput": { "type": "number" },
+        "goodOutput": { "type": "number" },
+        "wasteOutput": { "type": "number" },
+        "shortageQty": { "type": "number" },
+        "downtimeMinutes": { "type": "number" },
+        "handoverFrom": { "type": "string", "maxLength": 120 },
+        "handoverTo": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 800 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shift", "unit", "supervisor", "totalOutput", "goodOutput", "wasteOutput", "ownerId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator lookup documents."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Factory user profiles and role-based access records."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Factory customer directory."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Manufacturing orders with full lifecycle tracking."
+    },
+    "/paperRolls/{rollId}": {
+      "schema": { "$ref": "#/entities/PaperRoll" },
+      "description": "Paper rolls (purchased, in-house produced, partial)."
+    },
+    "/paperMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/PaperMovement" },
+      "description": "Immutable paper inventory movement ledger."
+    },
+    "/sheetBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/SheetBatch" },
+      "description": "Produced corrugated sheet stacks."
+    },
+    "/productionOperations/{opId}": {
+      "schema": { "$ref": "#/entities/ProductionOperation" },
+      "description": "Production logs across corrugator, cutting, flexo, poster, diecut, gluing, and packing."
+    },
+    "/qualityInspections/{inspectionId}": {
+      "schema": { "$ref": "#/entities/QualityInspection" },
+      "description": "Quality inspection records."
+    },
+    "/deliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/DeliveryRecord" },
+      "description": "Completed order deliveries and dispatch vouchers."
+    },
+    "/downtimeLogs/{downtimeId}": {
+      "schema": { "$ref": "#/entities/DowntimeLog" },
+      "description": "Line stoppages and machine breakdown logs."
+    },
+    "/shiftReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ShiftReport" },
+      "description": "Shift handovers and daily plant logbook entries."
+    }
+  }
+}

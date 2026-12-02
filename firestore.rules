@@ -1,0 +1,526 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Primitives ===
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'mmdgptt@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isNonNegNum(val) {
+      return val is number && val >= 0 && val <= 100000000;
+    }
+
+    // === Validation Blueprints ===
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'grantedBy', 'createdAt'])
+        && isStr(data.email, 3, 160)
+        && isStr(data.grantedBy, 1, 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'department', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'phone', 'role', 'department', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isStr(data.fullName, 2, 120)
+        && isStr(data.email, 3, 160)
+        && isOptStr(data, 'phone', 32)
+        && data.role in ['system_admin', 'factory_manager', 'production_operator', 'warehouse_keeper']
+        && isStr(data.department, 1, 80)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['companyName', 'contactName', 'phone', 'address', 'activityType', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['companyName', 'contactName', 'phone', 'address', 'activityType', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && isStr(data.companyName, 2, 160)
+        && isStr(data.contactName, 2, 120)
+        && isStr(data.phone, 5, 32)
+        && isStr(data.address, 0, 300)
+        && isStr(data.activityType, 1, 120)
+        && isOptStr(data, 'notes', 600)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['orderNumber', 'customerId', 'customerName', 'productName', 'quantity', 'boardLayers', 'priority', 'status', 'currentStage', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'orderNumber', 'customerId', 'customerName', 'productName', 'cartonType',
+          'lengthCm', 'widthCm', 'heightCm', 'quantity', 'boardLayers', 'fluteType',
+          'paperComposition', 'printType', 'printColors', 'needsPoster', 'needsDiecut',
+          'needsGluing', 'packingType', 'dueDate', 'priority', 'status', 'currentStage',
+          'responsiblePerson', 'technicalNotes', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.orderNumber, 5, 40)
+        && data.orderNumber.matches('^KM-[0-9]{4}-[0-9]{3,5}$')
+        && isValidId(data.customerId)
+        && isStr(data.customerName, 2, 160)
+        && isStr(data.productName, 2, 160)
+        && isOptStr(data, 'cartonType', 80)
+        && isNonNegNum(data.quantity)
+        && data.boardLayers in ['3-layer', '5-layer']
+        && isOptStr(data, 'fluteType', 30)
+        && isOptStr(data, 'paperComposition', 180)
+        && isOptStr(data, 'printType', 60)
+        && (!('printColors' in data) || isNonNegNum(data.printColors))
+        && (!('lengthCm' in data) || isNonNegNum(data.lengthCm))
+        && (!('widthCm' in data) || isNonNegNum(data.widthCm))
+        && (!('heightCm' in data) || isNonNegNum(data.heightCm))
+        && (!('needsPoster' in data) || data.needsPoster is bool)
+        && (!('needsDiecut' in data) || data.needsDiecut is bool)
+        && (!('needsGluing' in data) || data.needsGluing is bool)
+        && isOptStr(data, 'packingType', 80)
+        && isOptStr(data, 'dueDate', 32)
+        && data.priority in ['normal', 'high', 'urgent']
+        && data.status in ['registered', 'planned', 'in_production', 'paused', 'completed', 'delivered']
+        && isStr(data.currentStage, 2, 40)
+        && isOptStr(data, 'responsiblePerson', 120)
+        && isOptStr(data, 'technicalNotes', 800)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaperRoll(data) {
+      return data.keys().hasAll(['rollCode', 'sourceType', 'paperType', 'grammage', 'widthCm', 'initialWeightKg', 'remainingWeightKg', 'warehouseLocation', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'rollCode', 'sourceType', 'paperType', 'grammage', 'widthCm',
+          'initialWeightKg', 'consumedWeightKg', 'remainingWeightKg', 'batchNumber',
+          'parentRollCode', 'supplierOrMachine', 'warehouseLocation', 'invoiceNumber',
+          'qcStatus', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.rollCode, 2, 48)
+        && data.sourceType in ['purchased', 'in_house', 'partial']
+        && data.paperType in ['fluting', 'testliner', 'kraftliner', 'p_kraft', 'semi_kraft', 'white_top']
+        && isNonNegNum(data.grammage)
+        && isNonNegNum(data.widthCm)
+        && isNonNegNum(data.initialWeightKg)
+        && (!('consumedWeightKg' in data) || isNonNegNum(data.consumedWeightKg))
+        && isNonNegNum(data.remainingWeightKg)
+        && isOptStr(data, 'batchNumber', 64)
+        && isOptStr(data, 'parentRollCode', 48)
+        && isOptStr(data, 'supplierOrMachine', 120)
+        && isStr(data.warehouseLocation, 1, 80)
+        && isOptStr(data, 'invoiceNumber', 64)
+        && (!('qcStatus' in data) || data.qcStatus in ['approved', 'pending', 'rejected'])
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaperMovement(data) {
+      return data.keys().hasAll(['rollId', 'rollCode', 'movementType', 'weightKg', 'recordedBy', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['rollId', 'rollCode', 'movementType', 'weightKg', 'orderNumber', 'recordedBy', 'notes', 'ownerId', 'createdAt'])
+        && isValidId(data.rollId)
+        && isStr(data.rollCode, 2, 48)
+        && data.movementType in ['inbound', 'outbound', 'allocation', 'transfer', 'production_consume', 'production_return', 'waste', 'partial_balance', 'manager_adjustment']
+        && isNonNegNum(data.weightKg)
+        && isOptStr(data, 'orderNumber', 40)
+        && isStr(data.recordedBy, 2, 120)
+        && isOptStr(data, 'notes', 400)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSheetBatch(data) {
+      return data.keys().hasAll(['batchCode', 'orderNumber', 'customerName', 'allocationType', 'producedQty', 'goodQty', 'wasteQty', 'remainingQty', 'currentStage', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'batchCode', 'orderNumber', 'customerName', 'sheetType', 'allocationType',
+          'dimensions', 'producedQty', 'goodQty', 'wasteQty', 'remainingQty',
+          'machine', 'shift', 'operator', 'location', 'currentStage',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.batchCode, 2, 48)
+        && isStr(data.orderNumber, 2, 40)
+        && isStr(data.customerName, 2, 160)
+        && isOptStr(data, 'sheetType', 80)
+        && data.allocationType in ['allocated', 'stock_ready', 'semi_finished']
+        && isOptStr(data, 'dimensions', 64)
+        && isNonNegNum(data.producedQty)
+        && isNonNegNum(data.goodQty)
+        && isNonNegNum(data.wasteQty)
+        && isNonNegNum(data.remainingQty)
+        && isOptStr(data, 'machine', 80)
+        && (!('shift' in data) || data.shift in ['morning', 'evening', 'night'])
+        && isOptStr(data, 'operator', 120)
+        && isOptStr(data, 'location', 80)
+        && isStr(data.currentStage, 2, 40)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProductionOperation(data) {
+      return data.keys().hasAll(['unit', 'orderNumber', 'machine', 'shift', 'operator', 'actualQty', 'goodQty', 'wasteQty', 'shortageQty', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly([
+          'unit', 'orderNumber', 'customerName', 'machine', 'shift', 'operator',
+          'supervisor', 'inputQty', 'plannedQty', 'actualQty', 'goodQty', 'wasteQty',
+          'shortageQty', 'shortageReason', 'downtimeMinutes', 'downtimeReason',
+          'startTime', 'endTime', 'notes', 'ownerId', 'createdAt'
+        ])
+        && data.unit in ['corrugator', 'cutting', 'flexo', 'poster_install', 'diecut', 'gluing', 'packing']
+        && isStr(data.orderNumber, 2, 40)
+        && isOptStr(data, 'customerName', 160)
+        && isStr(data.machine, 2, 80)
+        && data.shift in ['morning', 'evening', 'night']
+        && isStr(data.operator, 2, 120)
+        && isOptStr(data, 'supervisor', 120)
+        && (!('inputQty' in data) || isNonNegNum(data.inputQty))
+        && (!('plannedQty' in data) || isNonNegNum(data.plannedQty))
+        && isNonNegNum(data.actualQty)
+        && isNonNegNum(data.goodQty)
+        && isNonNegNum(data.wasteQty)
+        && isNonNegNum(data.shortageQty)
+        && isOptStr(data, 'shortageReason', 120)
+        && (!('downtimeMinutes' in data) || isNonNegNum(data.downtimeMinutes))
+        && isOptStr(data, 'downtimeReason', 120)
+        && isOptStr(data, 'startTime', 16)
+        && isOptStr(data, 'endTime', 16)
+        && isOptStr(data, 'notes', 600)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQualityInspection(data) {
+      return data.keys().hasAll(['orderNumber', 'customerName', 'inspector', 'result', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['orderNumber', 'customerName', 'inspector', 'result', 'notes', 'ownerId', 'createdAt'])
+        && isStr(data.orderNumber, 2, 40)
+        && isStr(data.customerName, 2, 160)
+        && isStr(data.inspector, 2, 120)
+        && data.result in ['approved', 'rejected', 'rework_needed']
+        && isOptStr(data, 'notes', 600)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDeliveryRecord(data) {
+      return data.keys().hasAll(['orderNumber', 'customerName', 'voucherNumber', 'deliveredQty', 'deliveredBy', 'receivedBy', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['orderNumber', 'customerName', 'voucherNumber', 'requestedQty', 'deliveredQty', 'remainingQty', 'deliveredBy', 'receivedBy', 'notes', 'ownerId', 'createdAt'])
+        && isStr(data.orderNumber, 2, 40)
+        && isStr(data.customerName, 2, 160)
+        && isStr(data.voucherNumber, 2, 48)
+        && (!('requestedQty' in data) || isNonNegNum(data.requestedQty))
+        && isNonNegNum(data.deliveredQty)
+        && (!('remainingQty' in data) || isNonNegNum(data.remainingQty))
+        && isStr(data.deliveredBy, 2, 120)
+        && isStr(data.receivedBy, 2, 120)
+        && isOptStr(data, 'notes', 400)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDowntimeLog(data) {
+      return data.keys().hasAll(['unit', 'machine', 'shift', 'cause', 'durationMinutes', 'resolved', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['unit', 'machine', 'shift', 'cause', 'durationMinutes', 'resolved', 'notes', 'ownerId', 'createdAt', 'updatedAt'])
+        && isStr(data.unit, 2, 60)
+        && isStr(data.machine, 2, 80)
+        && data.shift in ['morning', 'evening', 'night']
+        && isStr(data.cause, 2, 120)
+        && isNonNegNum(data.durationMinutes)
+        && data.resolved is bool
+        && isOptStr(data, 'notes', 600)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShiftReport(data) {
+      return data.keys().hasAll(['shift', 'unit', 'supervisor', 'totalOutput', 'goodOutput', 'wasteOutput', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['shift', 'unit', 'machine', 'supervisor', 'totalOutput', 'goodOutput', 'wasteOutput', 'shortageQty', 'downtimeMinutes', 'handoverFrom', 'handoverTo', 'notes', 'ownerId', 'createdAt'])
+        && data.shift in ['morning', 'evening', 'night']
+        && isStr(data.unit, 2, 60)
+        && isOptStr(data, 'machine', 80)
+        && isStr(data.supervisor, 2, 120)
+        && isNonNegNum(data.totalOutput)
+        && isNonNegNum(data.goodOutput)
+        && isNonNegNum(data.wasteOutput)
+        && (!('shortageQty' in data) || isNonNegNum(data.shortageQty))
+        && (!('downtimeMinutes' in data) || isNonNegNum(data.downtimeMinutes))
+        && isOptStr(data, 'handoverFrom', 120)
+        && isOptStr(data, 'handoverTo', 120)
+        && isOptStr(data, 'notes', 800)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    // === Collection Rules ===
+
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(adminUid) && isAdmin() && isValidAdminRecord(incoming()) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(adminUid) && isBootstrappedAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerified() && (resource.data.uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId) && incoming().role == 'production_operator' && incoming().active == true
+          )
+        );
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'department', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(customerId)
+        && isVerified()
+        && isValidCustomer(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(customerId)
+        && isVerified()
+        && isValidCustomer(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'contactName', 'phone', 'address', 'activityType', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(customerId) && isVerified() && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(orderId)
+        && isVerified()
+        && isValidOrder(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isVerified()
+        && isValidOrder(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            existing().ownerId == request.auth.uid
+            && existing().status != 'delivered'
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentStage', 'responsiblePerson', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['priority', 'dueDate', 'technicalNotes', 'updatedAt'])
+            )
+          )
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /paperRolls/{rollId} {
+      allow get: if isValidId(rollId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(rollId)
+        && isVerified()
+        && isValidPaperRoll(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(rollId)
+        && isVerified()
+        && isValidPaperRoll(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            existing().ownerId == request.auth.uid
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['sourceType', 'consumedWeightKg', 'remainingWeightKg', 'warehouseLocation', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['qcStatus', 'warehouseLocation', 'updatedAt'])
+            )
+          )
+        );
+      allow delete: if isValidId(rollId) && isAdmin();
+    }
+
+    match /paperMovements/{movementId} {
+      allow get: if isValidId(movementId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(movementId)
+        && isVerified()
+        && isValidPaperMovement(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(movementId) && isAdmin();
+    }
+
+    match /sheetBatches/{batchId} {
+      allow get: if isValidId(batchId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(batchId)
+        && isVerified()
+        && isValidSheetBatch(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(batchId)
+        && isVerified()
+        && isValidSheetBatch(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['remainingQty', 'currentStage', 'location', 'allocationType', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(batchId) && isAdmin();
+    }
+
+    match /productionOperations/{opId} {
+      allow get: if isValidId(opId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(opId)
+        && isVerified()
+        && isValidProductionOperation(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(opId) && isAdmin();
+    }
+
+    match /qualityInspections/{inspectionId} {
+      allow get: if isValidId(inspectionId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(inspectionId)
+        && isVerified()
+        && isValidQualityInspection(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(inspectionId) && isAdmin();
+    }
+
+    match /deliveries/{deliveryId} {
+      allow get: if isValidId(deliveryId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(deliveryId)
+        && isVerified()
+        && isValidDeliveryRecord(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(deliveryId) && isAdmin();
+    }
+
+    match /downtimeLogs/{downtimeId} {
+      allow get: if isValidId(downtimeId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(downtimeId)
+        && isVerified()
+        && isValidDowntimeLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(downtimeId)
+        && isVerified()
+        && isValidDowntimeLog(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            existing().ownerId == request.auth.uid
+            && existing().resolved == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'durationMinutes', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(downtimeId) && isAdmin();
+    }
+
+    match /shiftReports/{reportId} {
+      allow get: if isValidId(reportId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(reportId)
+        && isVerified()
+        && isValidShiftReport(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+  }
+}
